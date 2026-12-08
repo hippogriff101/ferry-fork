@@ -51,11 +51,14 @@ export interface ResolvedConfig {
       hackatimeProjects: string
       submissions: string
       config: string
+      resubmissionLog: string
     }
   }
   fillout: {
     formUrl?: string
     linkingKeyParam: string
+    resubmitFormUrl?: string
+    recordIdParam: string
   }
   session: {
     cookieName: string
@@ -167,12 +170,18 @@ export function resolveConfig(input: FerryConfig = {}): ResolvedConfig {
         submissions:
           input.airtable?.tables?.submissions ?? 'YSWS Project Submission',
         config: input.airtable?.tables?.config ?? 'YSWS Config',
+        resubmissionLog:
+          input.airtable?.tables?.resubmissionLog ?? 'Resubmission Log',
       },
     },
 
     fillout: {
       formUrl: input.fillout?.formUrl ?? read('FERRY_FILLOUT_FORM_URL'),
       linkingKeyParam: input.fillout?.linkingKeyParam ?? 'auth_token',
+      resubmitFormUrl:
+        input.fillout?.resubmitFormUrl ??
+        read('FERRY_FILLOUT_RESUBMIT_FORM_URL'),
+      recordIdParam: input.fillout?.recordIdParam ?? 'id',
     },
 
     session: {

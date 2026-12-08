@@ -151,6 +151,14 @@ export interface FerryConfig {
        * currently just `Start Date`. Default `YSWS Config`.
        */
       config?: string
+      /**
+       * Audit trail for resubmissions: one row per edit, linking `Submission`
+       * and `User`, with `Status`, `Before` / `After` field snapshots, a
+       * readable `Changes` diff, `Hackatime Changes`, and `Completed At`.
+       * Only used when `fillout.resubmitFormUrl` is set.
+       * Default `Resubmission Log`.
+       */
+      resubmissionLog?: string
     }
   }
 
@@ -172,6 +180,24 @@ export interface FerryConfig {
      * No env var; set it in code. Default `auth_token`.
      */
     linkingKeyParam?: string
+    /**
+     * Published URL of an "update record" Fillout form on the submissions
+     * table. Setting it enables `<basePath>/resubmit?rec=<submission id>`:
+     * the submitter signs in, Ferry re-syncs their identity and Hackatime,
+     * checks the submission is theirs, snapshots it into the resubmission
+     * log, and sends them here with the record id and linking key. Point the
+     * form's completion redirect at `<basePath>/resubmitted` so Ferry can
+     * record what changed.
+     *
+     * Env: `FERRY_FILLOUT_RESUBMIT_FORM_URL`. Unset disables resubmission.
+     */
+    resubmitFormUrl?: string
+    /**
+     * Query parameter Fillout's update form reads the record id from.
+     *
+     * No env var; set it in code. Default `id`, Fillout's own default.
+     */
+    recordIdParam?: string
   }
 
   /** The encrypted cookie that carries state across the two OAuth round trips. */
@@ -218,6 +244,10 @@ export interface SessionData {
   authToken?: string
   /** Record id of the submitter's Airtable `User` row, once it is upserted. */
   userRecordId?: string
+  /** Submission being edited, when this run came in through `/resubmit`. */
+  resubmitRecordId?: string
+  /** The `Resubmission Log` row opened for that edit. */
+  resubmitLogId?: string
   /** Expiry as epoch seconds, stamped on commit and checked on read. */
   exp?: number
 }

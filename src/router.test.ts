@@ -455,3 +455,179 @@ describe('hackatime flow', () => {
     expect(body.records[0]?.fields.Time).toBe(3600)
   })
 })
+
+describe('resubmission', () => {
+  type LogWrite = {
+    url: string
+    body: {
+      records?: { fields: Record<string, unknown> }[]
+      fields?: Record<string, unknown>
+    }
+  }
+  const SUB = 'recSubmission0000'
+  const rsConfig: FerryConfig = {
+    ...config,
+    fillout: {
+      formUrl: 'https://forms.example.com/x',
+      resubmitFormUrl: 'https://forms.example.com/edit',
+    },
+  }
+
+  /** Start /resubmit and return the HCA state + cookie. */
+  async function startResubmit(ferry: ReturnType<typeof createFerry>) {
+    const res = await ferry.handle(
+      new Request(`${BASE}/submit/resubmit?rec=${SUB}`)
+    )
+    const state = new URL(
+      res?.headers.get('location') as string
+    ).searchParams.get('state') as string
+    const cookie = (res?.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
+    return { res, state, cookie }
+  }
+
+  /** HCA + Airtable mock for an existing user `recMe`. `owner` is who the
+   * submission is linked to. Records every Airtable write. */
+  function mock(owner: string, writes: LogWrite[]) {
+    let fields: Record<string, unknown> = {
+      User: [owner],
+      'Project Name': 'Old name',
+    }
+    let logBefore = ''
+    const fetchMock = vi.fn(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        const body =
+          init?.body && url.includes('api.airtable.com')
+            ? JSON.parse(init.body as string)
+            : undefined
+        if (url.endsWith('/oauth/token')) {
+          return json({ access_token: 'tok', token_type: 'Bearer' })
+        }
+        if (url.endsWith('/api/v1/me')) {
+          return json({
+            identity: {
+              id: 'u1',
+              verification_status: 'verified',
+              ysws_eligible: true,
+              slack_id: 'U123',
+            },
+          })
+        }
+        if (url.endsWith('/appX/User') && method === 'PATCH') {
+          return json({
+            records: [{ id: 'recMe', fields: { 'Auth Token': 'tokMe' } }],
+            createdRecords: [],
+          })
+        }
+        if (url.includes(`/YSWS%20Project%20Submission/${SUB}`)) {
+          return json({ id: SUB, fields })
+        }
+        if (url.endsWith('/Resubmission%20Log') && method === 'POST') {
+          writes.push({ url, body })
+          logBefore = body.records[0].fields.Before
+          return json({ records: [{ id: 'recLog', fields: {} }] })
+        }
+        if (url.endsWith('/Resubmission%20Log/recLog')) {
+          if (method === 'PATCH') {
+            writes.push({ url, body })
+            return json({ id: 'recLog', fields: {} })
+          }
+          return json({
+            id: 'recLog',
+            fields: { Status: 'Started', Before: logBefore },
+          })
+        }
+        throw new Error(`unexpected fetch: ${method} ${url}`)
+      }
+    )
+    return {
+      fetchMock,
+      edit(next: Record<string, unknown>) {
+        fields = { ...fields, ...next }
+      },
+    }
+  }
+
+  it('404s when no resubmit form is configured', async () => {
+    const res = await createFerry(config).handle(
+      new Request(`${BASE}/submit/resubmit?rec=${SUB}`)
+    )
+    expect(res?.status).toBe(404)
+  })
+
+  it('400s on a missing or malformed record id', async () => {
+    const ferry = createFerry(rsConfig)
+    for (const q of ['', '?rec=nope', '?rec=recX%27%29']) {
+      const res = await ferry.handle(new Request(`${BASE}/submit/resubmit${q}`))
+      expect(res?.status).toBe(400)
+    }
+  })
+
+  it("refuses to open someone else's submission", async () => {
+    const ferry = createFerry(rsConfig)
+    const { state, cookie } = await startResubmit(ferry)
+    const writes: LogWrite[] = []
+    vi.stubGlobal('fetch', mock('recSomeoneElse', writes).fetchMock)
+
+    const res = await ferry.handle(
+      new Request(`${BASE}/submit/hca?code=abc&state=${state}`, {
+        headers: { cookie },
+      })
+    )
+    expect(res?.status).toBe(403)
+    expect(writes).toHaveLength(0)
+  })
+
+  it('snapshots, sends to the update form, then logs the diff', async () => {
+    const ferry = createFerry(rsConfig)
+    const { state, cookie } = await startResubmit(ferry)
+    const writes: LogWrite[] = []
+    const m = mock('recMe', writes)
+    vi.stubGlobal('fetch', m.fetchMock)
+
+    const toForm = await ferry.handle(
+      new Request(`${BASE}/submit/hca?code=abc&state=${state}`, {
+        headers: { cookie },
+      })
+    )
+    expect(toForm?.status).toBe(302)
+    const loc = new URL(toForm?.headers.get('location') as string)
+    expect(loc.origin + loc.pathname).toBe('https://forms.example.com/edit')
+    expect(loc.searchParams.get('id')).toBe(SUB)
+    expect(loc.searchParams.get('auth_token')).toBe('tokMe')
+
+    const opened = writes[0]?.body.records?.[0]?.fields ?? {}
+    expect(opened.Status).toBe('Started')
+    expect(opened.Submission).toEqual([SUB])
+    expect(opened.User).toEqual(['recMe'])
+    expect(JSON.parse(opened.Before as string)['Project Name']).toBe('Old name')
+
+    // The submitter edits the project in Fillout, which redirects back.
+    m.edit({ 'Project Name': 'New name' })
+    const formCookie =
+      (toForm?.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
+    const done = await ferry.handle(
+      new Request(`${BASE}/submit/resubmitted`, {
+        headers: { cookie: formCookie },
+      })
+    )
+    expect(done?.status).toBe(200)
+    const closed = writes[1]?.body.fields ?? {}
+    expect(closed.Status).toBe('Completed')
+    expect(closed.Changes).toBe('Project Name: Old name → New name')
+    expect(JSON.parse(closed.After as string)['Project Name']).toBe('New name')
+  })
+
+  it('/resubmitted without a session just thanks the user', async () => {
+    const ferry = createFerry(rsConfig)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('should not call out')
+      })
+    )
+    const res = await ferry.handle(new Request(`${BASE}/submit/resubmitted`))
+    expect(res?.status).toBe(200)
+  })
+})

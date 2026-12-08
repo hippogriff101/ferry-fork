@@ -71,7 +71,7 @@ export function requireAirtable(config: ResolvedConfig): AirtableConfig {
   return { apiKey, baseId, tables }
 }
 
-async function airtableFetch<T>(
+export async function airtableFetch<T>(
   cfg: AirtableConfig,
   path: string,
   init: RequestInit = {}
@@ -269,6 +269,14 @@ export interface ProjectSnapshot {
   seconds: number
 }
 
+/** One project's time as it changed during a sync. `before` is absent for a
+ * project seen for the first time. */
+export interface ProjectChange {
+  name: string
+  before?: number
+  after: number
+}
+
 interface ExistingProject {
   id: string
   name: string
@@ -324,17 +332,22 @@ export async function syncUserProjects(
   userRecordId: string,
   existingProjectIds: string[],
   projects: ProjectSnapshot[]
-): Promise<void> {
+): Promise<ProjectChange[]> {
   const existing = await getProjectsByIds(cfg, existingProjectIds)
   const byName = new Map(existing.map((p) => [p.name, p]))
 
   const toCreate: ProjectSnapshot[] = []
   const toUpdate: { id: string; seconds: number }[] = []
+  const changes: ProjectChange[] = []
   for (const p of projects) {
     const match = byName.get(p.name)
-    if (!match) toCreate.push(p)
-    else if (match.seconds !== p.seconds)
+    if (!match) {
+      toCreate.push(p)
+      changes.push({ name: p.name, after: p.seconds })
+    } else if (match.seconds !== p.seconds) {
       toUpdate.push({ id: match.id, seconds: p.seconds })
+      changes.push({ name: p.name, before: match.seconds, after: p.seconds })
+    }
   }
 
   const table = encodeURIComponent(cfg.tables.hackatimeProjects)
@@ -374,6 +387,7 @@ export async function syncUserProjects(
 
   // Independent record sets (distinct ids) — safe to run concurrently.
   await Promise.all(writes)
+  return changes
 }
 
 /** Read the linked Hackatime Projects record ids from a User record. */

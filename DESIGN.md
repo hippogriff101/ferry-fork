@@ -117,6 +117,8 @@ one-segment entry point, so it never needs a second file for the bare path.
 | `GET /submit/hca`  | HCA `code`→token, fetch `/api/v1/me`, enforce eligibility (below), upsert `User` row (Ferry mints `Auth Token`). Decide Hackatime. |
 | `GET /submit/hackatime` | Hackatime `code`→token, store encrypted `Hackatime Token` + `Hackatime User ID`, sync projects.                                   |
 | (internal) redirect to Fillout   | Build Fillout URL with the hidden linking key (`auth_token`), `302`.                                                             |
+| `GET /submit/resubmit?rec=…`     | Same flow as `/submit`, carrying the submission id. After the upsert, checks the submission's `User` link is this user (else 403), opens a `Resubmission Log` row with a `Before` snapshot, and finishes at the update form (`?id=<rec>&auth_token=…`). Only when `fillout.resubmitFormUrl` is set. |
+| `GET /submit/resubmitted`        | Update form's completion redirect. Using the log id from the session (never the URL), re-reads the submission, diffs it against `Before`, and writes `After`, `Changes`, `Completed`. Retries briefly if Fillout's write hasn't landed. |
 
 Unmatched paths under `basePath` → error/404; paths outside `basePath` →
 `null`.

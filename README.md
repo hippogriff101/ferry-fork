@@ -74,6 +74,7 @@ the essentials:
 | `FERRY_AIRTABLE_API_KEY` / `FERRY_AIRTABLE_BASE_ID` | Airtable token + base.                                                          |
 | `FERRY_FILLOUT_FORM_URL`                            | Where submitters are sent to finish.                                            |
 | `FERRY_EVENT_START_DATE`                            | Optional `YYYY-MM-DD`; scopes Hackatime time to on/after this date.             |
+| `FERRY_FILLOUT_RESUBMIT_FORM_URL`                   | Optional update-record form; enables [resubmission](#resubmission).             |
 
 Register your OAuth callbacks at `<FERRY_BASE_URL><basePath>/hca` and
 `.../hackatime` (default `basePath` is `/submit`).
@@ -82,6 +83,19 @@ Every route is one segment under `basePath` — `/submit` (or `/submit/start`),
 `/submit/hca`, `/submit/hackatime` — and never nested. That means a host with
 only single-segment dynamic routing can serve the whole flow from one file; see
 [`sandbox/vercel`](./sandbox/vercel).
+
+## Resubmission
+
+When a project needs changes before approval, send the submitter
+`<FERRY_BASE_URL>/submit/resubmit?rec=<submission record id>`. They go through
+the same Hack Club Auth → Hackatime sync as a fresh submission (so identity and
+Hackatime hours update too), Ferry checks the submission is linked to their
+`User` row, writes a `Before` snapshot to a `Resubmission Log` row, and sends
+them to an update-record Fillout form for that submission. The form's
+completion redirect to `/submit/resubmitted` lets Ferry fill in `After`, a
+field-by-field `Changes` diff, and mark the row `Completed`. Hackatime time
+changes picked up along the way go in `Hackatime Changes`. Setup steps are in
+[`.env.example`](./.env.example).
 
 ## Development
 

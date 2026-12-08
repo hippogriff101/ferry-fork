@@ -19,6 +19,7 @@ const cfg: AirtableConfig = {
     hackatimeProjects: 'Hackatime Projects',
     submissions: 'YSWS Project Submission',
     config: 'YSWS Config',
+    resubmissionLog: 'Resubmission Log',
   },
 }
 
